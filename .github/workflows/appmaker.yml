@@ -1,4 +1,4 @@
-name: MORGA Parallel Batch Builder
+name: Builder
 
 on:
   push:

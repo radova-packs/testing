@@ -1,4 +1,4 @@
-name: MORGA Repack & Publish
+name: Publisher
 
 on:
   workflow_run:
