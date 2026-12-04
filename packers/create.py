@@ -1,9 +1,14 @@
-# packers/create.py
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 from pathlib import Path
+from typing import Optional
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from packers.downloader import download_package
 from packers.extractor import extract_package
@@ -29,7 +34,12 @@ def discover_packages(sources_dir: Path, check_source_exists: bool = False) -> l
     return packages
 
 
-def process_package(meta: PackageMetadata, repo_root: Path, force: bool = False, dry_run: bool = False) -> Optional[Path]:
+def process_package(
+    meta: PackageMetadata,
+    repo_root: Path,
+    force: bool = False,
+    dry_run: bool = False,
+) -> Optional[Path]:
     source_dir = meta.source_dir or (repo_root / "sources" / meta.name)
     builder_dir = source_dir / "builder"
     builder_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +67,7 @@ def process_package(meta: PackageMetadata, repo_root: Path, force: bool = False,
         return built_pkg
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="VENUSTA Arch Linux Package Repacker CLI")
     parser.add_argument("--list", action="store_true", help="List discovered packages")
     parser.add_argument("--all", action="store_true", help="Process all discovered packages")
@@ -68,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clean", action="store_true", help="Clean temporary build directories")
     args = parser.parse_args(argv)
 
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = ROOT_DIR
     sources_dir = repo_root / "sources"
 
     if args.clean:
@@ -77,7 +87,6 @@ def main(argv: list[str] | None = None) -> int:
             for item in build_dir.iterdir():
                 if item.name != ".gitkeep":
                     if item.is_dir():
-                        import shutil
                         shutil.rmtree(item, ignore_errors=True)
                     else:
                         item.unlink(missing_ok=True)
