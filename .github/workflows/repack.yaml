@@ -1,0 +1,110 @@
+name: Repacking
+
+on:
+  workflow_run:
+    workflows: ["Parallel Batch Builder"]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: venusta-repository-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install repository tools
+        run: |
+          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest gh zstd
+
+      - name: Import GPG signing key
+        env:
+          GPG_PRIVATE: ${{ secrets.GPG_PRIVATE }}
+          GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE:-}" ]; then
+            echo "ERROR: GPG_PRIVATE secret is empty" >&2
+            exit 1
+          fi
+          printf '%s\n' "$GPG_PRIVATE" | gpg --batch --import
+          PRIMARY_KEY=$(printf '%s\n' "${GPG_KEY_IDS:-}" | tr ',' ' ' | awk '{print $1}')
+          mkdir -p repository
+          if [ -n "$PRIMARY_KEY" ]; then
+            gpg --batch --yes --armor --export "$PRIMARY_KEY" > repository/public-key.asc
+          else
+            gpg --batch --yes --armor --export > repository/public-key.asc
+          fi
+
+      - name: Prepare repository database and sign artifacts
+        env:
+          GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
+          GPG_PASSWD: ${{ secrets.GPG_PASSWD }}
+          REPO_BASEURI: ${{ vars.REPO_BASEURI }}
+        run: |
+          set -euo pipefail
+          python3 packers/create.py --all --publish
+
+      - name: Upload package binaries and signatures to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="packages-x86_64"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "VENUSTA Binary Packages ($TAG)" \
+              --notes "Prebuilt and signed Arch Linux package binaries for VENUSTA."
+          fi
+          shopt -s nullglob
+          assets=(repository/x86_64/*.pkg.tar.zst repository/x86_64/*.pkg.tar.zst.sig)
+          if [ ${#assets[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          fi
+
+      - name: Stage Pages payload (database, signatures, public key)
+        run: |
+          set -euo pipefail
+          mkdir -p pages_out/x86_64
+          if [ -f repository/public-key.asc ]; then
+            cp -f repository/public-key.asc pages_out/public-key.asc
+          fi
+          shopt -s nullglob
+          db_files=(
+            repository/x86_64/*.db
+            repository/x86_64/*.db.sig
+            repository/x86_64/*.db.tar.*
+            repository/x86_64/*.db.tar.*.sig
+            repository/x86_64/*.files
+            repository/x86_64/*.files.sig
+            repository/x86_64/*.files.tar.*
+            repository/x86_64/*.files.tar.*.sig
+          )
+          if [ ${#db_files[@]} -gt 0 ]; then
+            cp -f "${db_files[@]}" pages_out/x86_64/
+          fi
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@56afc609e1d0029326ed90bde33da8ec2c633042 # v3.0.1
+        with:
+          path: pages_out
+
+      - name: Deploy repository metadata to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@4f6380358444b13863274566147e77241f15a72c # v4.0.5

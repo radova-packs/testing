@@ -1,0 +1,130 @@
+name: Repository Builder
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sources/**"
+      - "packers/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Comma-separated package names (empty = all packages)"
+        required: false
+        default: ""
+      batch_size:
+        description: "Parallel packages per batch"
+        required: false
+        default: "2"
+      force:
+        description: "Force rebuild even if version is unchanged"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: venusta-batch-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      batches: ${{ steps.make-batches.outputs.batches }}
+      has_packages: ${{ steps.make-batches.outputs.has_packages }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build 2-app batches
+        id: make-batches
+        env:
+          PKG_FILTER: ${{ github.event.inputs.packages }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          raw_filter = os.environ.get("PKG_FILTER", "").strip()
+          allowed = {p.strip() for p in raw_filter.split(",") if p.strip()} if raw_filter else None
+          batch_size = max(1, int(os.environ.get("BATCH_SIZE", "2") or "2"))
+
+          sources_dir = Path("sources")
+          discovered = []
+          if sources_dir.is_dir():
+              for child in sorted(sources_dir.iterdir(), key=lambda p: p.name):
+                  if not child.is_dir() or child.name == "_template":
+                      continue
+                  if not (child / "metadata.json").is_file():
+                      continue
+                  if allowed is not None and child.name not in allowed:
+                      continue
+                  discovered.append(child.name)
+
+          batches = [discovered[i : i + batch_size] for i in range(0, len(discovered), batch_size)]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"batches={json.dumps(batches)}\n")
+              out.write(f"has_packages={'true' if batches else 'false'}\n")
+          print("Batches:", json.dumps(batches))
+          PY
+
+  build-batch:
+    needs: discover
+    if: ${{ needs.discover.outputs.has_packages == 'true' }}
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        batch: ${{ fromJson(needs.discover.outputs.batches) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest zstd
+
+      - name: Run batch build (up to 2 apps in parallel)
+        env:
+          BATCH_JSON: ${{ toJson(matrix.batch) }}
+          FORCE_BUILD: ${{ github.event.inputs.force }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+
+          batch = json.loads(os.environ["BATCH_JSON"])
+          force = os.environ.get("FORCE_BUILD", "").lower() == "true"
+
+          def run_pkg(pkg: str) -> tuple[str, int]:
+              cmd = [sys.executable, "packers/create.py", "--package", pkg, "--build-only"]
+              if force:
+                  cmd.append("--force")
+              print(f"=== [START] Building {pkg} ===", flush=True)
+              proc = subprocess.run(cmd, text=True)
+              print(f"=== [END] Building {pkg} (rc={proc.returncode}) ===", flush=True)
+              return pkg, proc.returncode
+
+          failures = []
+          with ThreadPoolExecutor(max_workers=len(batch) or 1) as pool:
+              futures = [pool.submit(run_pkg, pkg) for pkg in batch]
+              for fut in as_completed(futures):
+                  pkg, rc = fut.result()
+                  if rc != 0:
+                      failures.append((pkg, rc))
+
+          if failures:
+              raise SystemExit(f"Batch failed for packages: {failures}")
+          PY
+
+      - name: Upload built package artifacts for this batch
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: venusta-batch-${{ strategy.job-index }}-${{ github.run_id }}
+          path: build/*.pkg.tar.zst
+          if-no-files-found: ignore
