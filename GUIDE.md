@@ -6,7 +6,6 @@ ke `pacman` di mesin Arch Linux Anda** (atau mengotomatiskan setup klien), ikuti
 1. **Download dan daftarkan GPG public key:** Memerlukan koneksi internet & sudo.
 Unduh `public-key.asc` dari endpoint `REPO_BASEURI` Anda, lalu masukkan dan tandatangani secara lokal di keyring `pacman`:
 
-[unduh](https://github.com/radova-packs/testing/releases/download/keyring/public-key.asc)
 
 ```bash
 curl -I "https://radova-packs.github.io/testing/public-key.asc"
