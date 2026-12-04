@@ -2,7 +2,7 @@ name: publish
 
 on:
   workflow_run:
-    workflows: ["Builder"]
+    workflows: ["updating"]
     types: [completed]
   workflow_dispatch:
     inputs:
