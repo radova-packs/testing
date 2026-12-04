@@ -165,15 +165,15 @@ jobs:
             if [ "$SIGN_ENABLED" -eq 1 ]; then
               if [ -n "${GPG_PASSWD:-}" ]; then
                 printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --sign --detach-sign --no-armor /dev/null >/dev/null 2>&1 || true
-                repo-add -s -f -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
                   "${DB_TAR}" "${filtered_pkgs[@]}" \
                   < <(printf '%s\n' "$GPG_PASSWD")
               else
-                repo-add -s -f -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
                   "${DB_TAR}" "${filtered_pkgs[@]}"
               fi
             else
-              repo-add -f -v "${DB_TAR}" "${filtered_pkgs[@]}"
+              repo-add -v "${DB_TAR}" "${filtered_pkgs[@]}"
             fi
 
             # Suntikkan %URL% ke setiap entri di database agar pacman mengunduh dari GitHub Releases
