@@ -176,7 +176,6 @@ jobs:
               repo-add -v "${DB_TAR}" "${filtered_pkgs[@]}"
             fi
 
-            # Suntikkan %URL% ke setiap entri di database agar pacman mengunduh dari GitHub Releases
             RELEASE_BASE_URL="https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}"
             TMP_DB_DIR="$(mktemp -d)"
             tar -xzf "${DB_TAR}" -C "${TMP_DB_DIR}"
@@ -202,7 +201,6 @@ jobs:
             fi
             rm -rf "${TMP_DB_DIR}"
 
-            # Pastikan file database (.files / .files.tar.gz) juga ter-sign jika aktif
             if [ -f "${FILES_TAR}" ] && [ "$SIGN_ENABLED" -eq 1 ]; then
               sign_file "${FILES_TAR}"
               [ -L "repository/x86_64/${REPO_NAME}.files.sig" ] || ln -sf "${REPO_NAME}.files.tar.gz.sig" "repository/x86_64/${REPO_NAME}.files.sig"
@@ -267,8 +265,9 @@ jobs:
           find pages_out -maxdepth 3 -ls
 
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
+          name: github-pages
           path: pages_out
 
       - name: Deploy repository metadata to GitHub Pages
