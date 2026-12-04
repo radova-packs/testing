@@ -1,13 +1,13 @@
-name: Publisher
+name: Publish
 
 on:
   workflow_run:
-    workflows: ["MORGA Parallel Batch Builder"]
+    workflows: ["Builder"]
     types: [completed]
   workflow_dispatch:
     inputs:
       builder_run_id:
-        description: "Optional workflow run ID of MORGA Parallel Batch Builder to download artifacts from"
+        description: "Optional workflow run ID of Builder to download artifacts from"
         required: false
         default: ""
       repo_name:
@@ -179,7 +179,7 @@ jobs:
           cd "${WORK_DIR}"
           if ! gh release view "$RELEASE_TAG" -R "$GH_REPO" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" -R "$GH_REPO" \
-              --title "MORGA Binary Packages ($RELEASE_TAG)" \
+              --title "Binary Packages ($RELEASE_TAG)" \
               --notes "Prebuilt Arch Linux package binaries and signatures for MORGA."
           fi
 
