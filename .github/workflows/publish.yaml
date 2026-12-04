@@ -1,8 +1,8 @@
-name: Publish
+name: publish
 
 on:
   workflow_run:
-    workflows: ["Builder"]
+    workflows: ["update"]
     types: [completed]
   workflow_dispatch:
     inputs:
