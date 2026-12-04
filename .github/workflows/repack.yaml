@@ -42,6 +42,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Mark workspace as safe git directory
+        env:
+          WORK_DIR: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "${WORK_DIR}" || true
+
       - name: Install repository and signing tools
         run: |
           set -euo pipefail
@@ -153,13 +160,14 @@ jobs:
       - name: Upload package binaries and signatures to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.event.inputs.release_tag || 'packages-x86_64' }}
           WORK_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
           cd "${WORK_DIR}"
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" \
+          if ! gh release view "$RELEASE_TAG" -R "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" -R "$GH_REPO" \
               --title "MORGA Binary Packages ($RELEASE_TAG)" \
               --notes "Prebuilt Arch Linux package binaries and signatures for MORGA."
           fi
@@ -167,7 +175,7 @@ jobs:
           shopt -s nullglob
           assets=(repository/x86_64/*.pkg.tar.zst repository/x86_64/*.pkg.tar.zst.sig)
           if [ ${#assets[@]} -gt 0 ]; then
-            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" -R "$GH_REPO" --clobber
             echo "Uploaded ${#assets[@]} asset(s) to release $RELEASE_TAG."
           else
             echo "WARNING: No .pkg.tar.zst assets found to upload to release $RELEASE_TAG."
