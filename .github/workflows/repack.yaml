@@ -105,6 +105,10 @@ jobs:
           mkdir -p "${GNUPGHOME}"
           chmod 700 "${GNUPGHOME}"
 
+          printf '%s\n' 'allow-loopback-pinentry' > "${GNUPGHOME}/gpg-agent.conf"
+          chmod 600 "${GNUPGHOME}/gpg-agent.conf"
+          gpgconf --kill gpg-agent || true
+
           PRIMARY_KEY=$(printf '%s\n' "${GPG_KEY_IDS:-}" | tr ',' ' ' | awk '{print $1}')
           SIGN_ENABLED=0
 
@@ -134,19 +138,22 @@ jobs:
               for pkg in "${filtered_pkgs[@]}"; do
                 rm -f "${pkg}.sig"
                 if [ -n "${GPG_PASSWD:-}" ]; then
-                  printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback \
-                    --passphrase-fd 0 ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  gpg --batch --yes --pinentry-mode loopback \
+                    --passphrase "$GPG_PASSWD" \
+                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
                     --detach-sign --no-armor "$pkg"
                 else
-                  gpg --batch --yes ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  gpg --batch --yes \
+                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
                     --detach-sign --no-armor "$pkg"
                 fi
               done
 
               if [ -n "${GPG_PASSWD:-}" ]; then
-                printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback \
-                  --passphrase-fd 0 ${PRIMARY_KEY:+--default-key "$PRIMARY_KEY"} \
-                  repo-add -s -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+                printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --sign --detach-sign --no-armor /dev/null >/dev/null 2>&1 || true
+                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                  "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}" \
+                  < <(printf '%s\n' "$GPG_PASSWD")
               else
                 repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
                   "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
