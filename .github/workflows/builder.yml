@@ -1,4 +1,4 @@
-name: Repository Builder
+name: VENUSTA Parallel Batch Builder
 
 on:
   push:
@@ -36,7 +36,8 @@ jobs:
       batches: ${{ steps.make-batches.outputs.batches }}
       has_packages: ${{ steps.make-batches.outputs.has_packages }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Build 2-app batches
         id: make-batches
@@ -44,13 +45,16 @@ jobs:
           PKG_FILTER: ${{ github.event.inputs.packages }}
           BATCH_SIZE: ${{ github.event.inputs.batch_size }}
         run: |
+          set -euo pipefail
           python3 - <<'PY'
-          import json, os
+          import json
+          import os
           from pathlib import Path
 
           raw_filter = os.environ.get("PKG_FILTER", "").strip()
           allowed = {p.strip() for p in raw_filter.split(",") if p.strip()} if raw_filter else None
-          batch_size = max(1, int(os.environ.get("BATCH_SIZE", "2") or "2"))
+          raw_batch_size = os.environ.get("BATCH_SIZE", "2").strip()
+          batch_size = max(1, int(raw_batch_size or "2"))
 
           sources_dir = Path("sources")
           discovered = []
@@ -68,6 +72,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"batches={json.dumps(batches)}\n")
               out.write(f"has_packages={'true' if batches else 'false'}\n")
+          print("Discovered packages:", discovered)
           print("Batches:", json.dumps(batches))
           PY
 
@@ -83,35 +88,57 @@ jobs:
       matrix:
         batch: ${{ fromJson(needs.discover.outputs.batches) }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install Arch build dependencies
+      - name: Install Arch build dependencies and prepare non-root builder
+        env:
+          WORK_DIR: ${{ github.workspace }}
         run: |
-          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest zstd
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest zstd sudo util-linux
+          if ! id -u builder >/dev/null 2>&1; then
+            useradd -m -G wheel -s /bin/bash builder
+          fi
+          mkdir -p /etc/sudoers.d
+          printf '%s\n' '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-venusta-builder
+          chmod 0440 /etc/sudoers.d/99-venusta-builder
+          mkdir -p "${WORK_DIR}/build"
+          chown -R builder:builder "${WORK_DIR}"
 
       - name: Run batch build (up to 2 apps in parallel)
         env:
           BATCH_JSON: ${{ toJson(matrix.batch) }}
           FORCE_BUILD: ${{ github.event.inputs.force }}
+          PYTHONPATH: ${{ github.workspace }}
+          WORK_DIR: ${{ github.workspace }}
         run: |
+          set -euo pipefail
           python3 - <<'PY'
-          import json, os, subprocess, sys
+          import json
+          import os
+          import subprocess
+          import sys
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
           batch = json.loads(os.environ["BATCH_JSON"])
           force = os.environ.get("FORCE_BUILD", "").lower() == "true"
+          work_dir = os.environ["WORK_DIR"]
 
           def run_pkg(pkg: str) -> tuple[str, int]:
-              cmd = [sys.executable, "packers/create.py", "--package", pkg, "--build-only"]
+              cmd = [sys.executable, "-m", "packers.create", "--package", pkg, "--build-only"]
               if force:
                   cmd.append("--force")
+              env = os.environ.copy()
+              env["PYTHONPATH"] = work_dir
               print(f"=== [START] Building {pkg} ===", flush=True)
-              proc = subprocess.run(cmd, text=True)
+              proc = subprocess.run(cmd, cwd=work_dir, env=env, text=True)
               print(f"=== [END] Building {pkg} (rc={proc.returncode}) ===", flush=True)
               return pkg, proc.returncode
 
           failures = []
-          with ThreadPoolExecutor(max_workers=len(batch) or 1) as pool:
+          max_workers = max(1, min(2, len(batch)))
+          with ThreadPoolExecutor(max_workers=max_workers) as pool:
               futures = [pool.submit(run_pkg, pkg) for pkg in batch]
               for fut in as_completed(futures):
                   pkg, rc = fut.result()

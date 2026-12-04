@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
-from typing import Optional
 
 from packers.extractor import PkgInfo
 from packers.metadata import PackageMetadata
@@ -18,8 +18,21 @@ def _fmt_bash_array(items: list[str]) -> str:
     return "(" + " ".join(f"'{e}'" for e in escaped) + ")"
 
 
+def _ensure_non_root_builder(work_dir: Path, build_dir: Path) -> str:
+    username = "builder"
+    if shutil.which("id"):
+        check_user = run_cmd(["id", "-u", username], check=False)
+        if check_user.returncode != 0:
+            run_cmd(["useradd", "-m", "-G", "wheel", "-s", "/bin/bash", username], check=True)
+    sudoers_file = Path("/etc/sudoers.d/99-venusta-builder")
+    if not sudoers_file.exists():
+        atomic_write_text(sudoers_file, "%wheel ALL=(ALL) NOPASSWD: ALL\n", mode=0o440)
+
+    run_cmd(["chown", "-R", f"{username}:{username}", str(work_dir), str(build_dir)], check=True)
+    return username
+
+
 def generate_pkgbuild(metadata: PackageMetadata, pkginfo: PkgInfo, staging_root: Path, output_path: Path) -> Path:
-    # Preserve upstream dependencies unless explicitly overridden; merge cleanly
     merged_depends = list(dict.fromkeys(list(pkginfo.depends) + list(metadata.depends)))
     merged_provides = list(dict.fromkeys(list(pkginfo.provides) + list(metadata.provides)))
     merged_conflicts = list(dict.fromkeys(list(pkginfo.conflicts) + list(metadata.conflicts)))
@@ -61,16 +74,24 @@ def generate_pkgbuild(metadata: PackageMetadata, pkginfo: PkgInfo, staging_root:
 
 def build_package(pkgbuild_path: Path, build_dir: Path, force: bool = False) -> Path:
     build_dir.mkdir(parents=True, exist_ok=True)
-    args = ["makepkg", "-f", "--skipchecksums", "--skippgpcheck"]
+    work_dir = pkgbuild_path.parent
+
+    makepkg_cmd = ["makepkg", "-f", "--skipchecksums", "--skippgpcheck"]
     if force:
-        args.append("-C")
-    run_cmd(args, cwd=pkgbuild_path.parent, check=True)
+        makepkg_cmd.append("-C")
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        builder_user = _ensure_non_root_builder(work_dir, build_dir)
+        cmd = ["runuser", "-u", builder_user, "--", *makepkg_cmd]
+    else:
+        cmd = makepkg_cmd
+
+    run_cmd(cmd, cwd=work_dir, check=True)
 
     built_files = sorted(build_dir.glob("*.pkg.tar.*"))
     if not built_files:
-        # makepkg outputs into PKGBUILD dir unless PKGDEST is set
         built_files = sorted(
-            p for p in pkgbuild_path.parent.glob("*.pkg.tar.*") if not p.name.endswith(".sig")
+            p for p in work_dir.glob("*.pkg.tar.*") if not p.name.endswith(".sig")
         )
     if not built_files:
         raise PkgbuildError("makepkg did not produce a .pkg.tar.* archive")
