@@ -467,4 +467,12 @@ sudo pacman -S niri
 - **Fix:** Re-run `pacman-key --add` and `pacman-key --lsign-key <FINGERPRINT>` on the Arch Linux client machine.
 
 
-## pastikan github page menggunakan action 
+
+
+
+### Catatan Penting Saat Menguji ke `pacman`
+
+* **pastikan github page menggunakan action**
+
+* **Pastikan `repack.yml` sudah pernah sukses dijalankan:** Database (`morga.db` / `venusta.files`) harus sudah ter-deploy ke `REPO_BASEURI` dan file `.pkg.tar.zst` (beserta `.sig` jika ditandatangani) sudah tersedia di lokasi yang direferensikan database.
+* **Sinkronisasi URL paket vs lokasi di GitHub Releases:** Jika file `.pkg.tar.zst` disimpan di GitHub Releases (bukan di folder `$arch` yang sama dengan `morga.db` di GitHub Pages), pastikan entri/URL di database `repo-add` atau struktur path hosting Anda memang dapat dijangkau saat `pacman -S` berjalan—jika tidak, `pacman` akan gagal mengunduh file `.pkg.tar.zst`.
