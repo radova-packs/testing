@@ -92,13 +92,14 @@ jobs:
           echo "Packages staged in repository/x86_64:"
           ls -lh "${WORK_DIR}/repository/x86_64/"
 
-      - name: Import GPG key and sign packages + repository database
+      - name: Import GPG key, sign packages, and build database with Release %URL%
         env:
           GPG_PRIVATE: ${{ secrets.GPG_PRIVATE }}
           GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
           GPG_PASSWD: ${{ secrets.GPG_PASSWD }}
-          REPO_BASEURI: ${{ vars.REPO_BASEURI }}
-          REPO_NAME: ${{ github.event.inputs.repo_name || 'morga' }}
+          REPO_NAME: ${{ github.event.inputs.repo_name || 'radova' }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || 'packages-x86_64' }}
+          GH_REPO: ${{ github.repository }}
           WORK_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
@@ -164,6 +165,44 @@ jobs:
             else
               repo-add -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
             fi
+
+            # Suntikkan %URL% ke setiap entri di database agar pacman mengunduh dari GitHub Releases
+            RELEASE_BASE_URL="https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}"
+            DB_TAR="repository/x86_64/${REPO_NAME}.db.tar.gz"
+            TMP_DB_DIR="$(mktemp -d)"
+            tar -xzf "${DB_TAR}" -C "${TMP_DB_DIR}"
+
+            for entry_dir in "${TMP_DB_DIR}"/*; do
+              [ -d "${entry_dir}" ] || continue
+              desc_file="${entry_dir}/desc"
+              [ -f "${desc_file}" ] || continue
+              filename=$(awk '/^%FILENAME%$/{getline; print; exit}' "${desc_file}")
+              if [ -n "${filename}" ] && ! grep -q '^%URL%$' "${desc_file}"; then
+                {
+                  printf '%%URL%%\n%s/%s\n\n' "${RELEASE_BASE_URL}" "${filename}"
+                } >> "${desc_file}"
+              fi
+            done
+
+            rm -f "repository/x86_64/${REPO_NAME}.db" "repository/x86_64/${REPO_NAME}.db.sig" "${DB_TAR}"
+            tar -czf "${DB_TAR}" -C "${TMP_DB_DIR}" .
+            ln -sf "${REPO_NAME}.db.tar.gz" "repository/x86_64/${REPO_NAME}.db"
+
+            if [ "$SIGN_ENABLED" -eq 1 ]; then
+              if [ -n "${GPG_PASSWD:-}" ]; then
+                gpg --batch --yes --pinentry-mode loopback \
+                  --passphrase "$GPG_PASSWD" \
+                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  --detach-sign --no-armor "${DB_TAR}"
+              else
+                gpg --batch --yes \
+                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  --detach-sign --no-armor "${DB_TAR}"
+              fi
+              ln -sf "${REPO_NAME}.db.tar.gz.sig" "repository/x86_64/${REPO_NAME}.db.sig"
+            fi
+
+            rm -rf "${TMP_DB_DIR}"
           else
             echo "WARNING: No *.pkg.tar.* packages found in repository/x86_64."
           fi
