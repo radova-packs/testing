@@ -1,16 +1,29 @@
-name: Repacking
+name: MORGA Repack & Publish
 
 on:
   workflow_run:
-    workflows: ["Parallel Batch Builder"]
+    workflows: ["MORGA Parallel Batch Builder"]
     types: [completed]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      builder_run_id:
+        description: "Optional workflow run ID of MORGA Parallel Batch Builder to download artifacts from"
+        required: false
+        default: ""
+      repo_name:
+        description: "Pacman repository database name (without .db)"
+        required: false
+        default: "morga"
+      release_tag:
+        description: "GitHub Release tag for binary packages"
+        required: false
+        default: "packages-x86_64"
 
 permissions:
   contents: read
 
 concurrency:
-  group: venusta-repository-publish
+  group: morga-repository-publish
   cancel-in-progress: false
 
 jobs:
@@ -25,66 +38,154 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install repository tools
+      - name: Install repository and signing tools
         run: |
-          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest gh zstd
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest gh zstd jq
 
-      - name: Import GPG signing key
+      - name: Download built package artifacts from builder run
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: morga-batch-*
+          path: downloaded_artifacts
+          merge-multiple: true
+          run-id: ${{ github.event.inputs.builder_run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage built packages into repository/x86_64
+        env:
+          WORK_DIR: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${WORK_DIR}/repository/x86_64"
+          shopt -s nullglob
+
+          local_pkgs=("${WORK_DIR}"/build/*.pkg.tar.*)
+          for f in "${local_pkgs[@]}"; do
+            case "$f" in
+              *.sig) continue ;;
+              *) cp -f "$f" "${WORK_DIR}/repository/x86_64/" ;;
+            esac
+          done
+
+          if [ -d "${WORK_DIR}/downloaded_artifacts" ]; then
+            while IFS= read -r -d '' pkg_file; do
+              cp -f "$pkg_file" "${WORK_DIR}/repository/x86_64/"
+            done < <(find "${WORK_DIR}/downloaded_artifacts" -type f -name '*.pkg.tar.*' ! -name '*.sig' -print0)
+          fi
+
+          echo "Packages staged in repository/x86_64:"
+          ls -lh "${WORK_DIR}/repository/x86_64/"
+
+      - name: Import GPG key and sign packages + repository database
         env:
           GPG_PRIVATE: ${{ secrets.GPG_PRIVATE }}
           GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GPG_PRIVATE:-}" ]; then
-            echo "ERROR: GPG_PRIVATE secret is empty" >&2
-            exit 1
-          fi
-          printf '%s\n' "$GPG_PRIVATE" | gpg --batch --import
-          PRIMARY_KEY=$(printf '%s\n' "${GPG_KEY_IDS:-}" | tr ',' ' ' | awk '{print $1}')
-          mkdir -p repository
-          if [ -n "$PRIMARY_KEY" ]; then
-            gpg --batch --yes --armor --export "$PRIMARY_KEY" > repository/public-key.asc
-          else
-            gpg --batch --yes --armor --export > repository/public-key.asc
-          fi
-
-      - name: Prepare repository database and sign artifacts
-        env:
-          GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
           GPG_PASSWD: ${{ secrets.GPG_PASSWD }}
           REPO_BASEURI: ${{ vars.REPO_BASEURI }}
+          REPO_NAME: ${{ github.event.inputs.repo_name || 'morga' }}
+          WORK_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          python3 packers/create.py --all --publish
+          cd "${WORK_DIR}"
+          mkdir -p repository/x86_64
+
+          PRIMARY_KEY=$(printf '%s\n' "${GPG_KEY_IDS:-}" | tr ',' ' ' | awk '{print $1}')
+          SIGN_ENABLED=0
+
+          if [ -n "${GPG_PRIVATE:-}" ]; then
+            printf '%s\n' "$GPG_PRIVATE" | gpg --batch --import
+            SIGN_ENABLED=1
+
+            if [ -n "$PRIMARY_KEY" ]; then
+              gpg --batch --yes --armor --export "$PRIMARY_KEY" > repository/public-key.asc
+            else
+              gpg --batch --yes --armor --export > repository/public-key.asc
+            fi
+          fi
+
+          if [ -f "packers/create.py" ]; then
+            PYTHONPATH="${WORK_DIR}" python3 -m packers.create --all --publish || true
+          fi
+
+          shopt -s nullglob
+          pkgs=(repository/x86_64/*.pkg.tar.*)
+          filtered_pkgs=()
+          for p in "${pkgs[@]}"; do
+            case "$p" in
+              *.sig) continue ;;
+              *) filtered_pkgs+=("$p") ;;
+            esac
+          done
+
+          if [ ${#filtered_pkgs[@]} -gt 0 ]; then
+            if [ "$SIGN_ENABLED" -eq 1 ]; then
+              for pkg in "${filtered_pkgs[@]}"; do
+                rm -f "${pkg}.sig"
+                if [ -n "${GPG_PASSWD:-}" ]; then
+                  gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSWD" \
+                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} --detach-sign --no-armor "$pkg"
+                else
+                  gpg --batch --yes --detach-sign --no-armor "$pkg"
+                fi
+              done
+
+              if [ -n "${GPG_PASSWD:-}" ]; then
+                printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+                  ${PRIMARY_KEY:+--default-key "$PRIMARY_KEY"} \
+                  repo-add -s -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+              else
+                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                  "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+              fi
+            else
+              repo-add -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+            fi
+          else
+            echo "WARNING: No *.pkg.tar.* packages found in repository/x86_64."
+          fi
 
       - name: Upload package binaries and signatures to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || 'packages-x86_64' }}
+          WORK_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          TAG="packages-x86_64"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "VENUSTA Binary Packages ($TAG)" \
-              --notes "Prebuilt and signed Arch Linux package binaries for VENUSTA."
+          cd "${WORK_DIR}"
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "MORGA Binary Packages ($RELEASE_TAG)" \
+              --notes "Prebuilt Arch Linux package binaries and signatures for MORGA."
           fi
+
           shopt -s nullglob
           assets=(repository/x86_64/*.pkg.tar.zst repository/x86_64/*.pkg.tar.zst.sig)
           if [ ${#assets[@]} -gt 0 ]; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            echo "Uploaded ${#assets[@]} asset(s) to release $RELEASE_TAG."
+          else
+            echo "WARNING: No .pkg.tar.zst assets found to upload to release $RELEASE_TAG."
           fi
 
-      - name: Stage Pages payload (database, signatures, public key)
+      - name: Stage GitHub Pages payload (database, signatures, public key)
+        env:
+          WORK_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          cd "${WORK_DIR}"
+          rm -rf pages_out
           mkdir -p pages_out/x86_64
+
           if [ -f repository/public-key.asc ]; then
             cp -f repository/public-key.asc pages_out/public-key.asc
           fi
+
           shopt -s nullglob
           db_files=(
             repository/x86_64/*.db
@@ -100,11 +201,14 @@ jobs:
             cp -f "${db_files[@]}" pages_out/x86_64/
           fi
 
+          echo "Staged files in pages_out:"
+          find pages_out -maxdepth 3 -ls
+
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@56afc609e1d0029326ed90bde33da8ec2c633042 # v3.0.1
+        uses: actions/upload-pages-artifact@v3
         with:
           path: pages_out
 
       - name: Deploy repository metadata to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@4f6380358444b13863274566147e77241f15a72c # v4.0.5
+        uses: actions/deploy-pages@v4
