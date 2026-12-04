@@ -44,10 +44,10 @@ sudo pacman -S niri
 
 ```
 
-*Verification:* `pacman` mengunduh database `venusta.db` tanpa error verifikasi signature dan berhasil menginstal paket target.
+*Verification:* `pacman` mengunduh database `morga.db` tanpa error verifikasi signature dan berhasil menginstal paket target.
 
 
 ### Catatan Penting Saat Menguji ke `pacman`
 
-* **Pastikan `repack.yml` sudah pernah sukses dijalankan:** Database (`venusta.db` / `venusta.files`) harus sudah ter-deploy ke `REPO_BASEURI` dan file `.pkg.tar.zst` (beserta `.sig` jika ditandatangani) sudah tersedia di lokasi yang direferensikan database.
-* **Sinkronisasi URL paket vs lokasi di GitHub Releases:** Jika file `.pkg.tar.zst` disimpan di GitHub Releases (bukan di folder `$arch` yang sama dengan `venusta.db` di GitHub Pages), pastikan entri/URL di database `repo-add` atau struktur path hosting Anda memang dapat dijangkau saat `pacman -S` berjalan—jika tidak, `pacman` akan gagal mengunduh file `.pkg.tar.zst`.
+* **Pastikan `repack.yml` sudah pernah sukses dijalankan:** Database (`morga.db` / `venusta.files`) harus sudah ter-deploy ke `REPO_BASEURI` dan file `.pkg.tar.zst` (beserta `.sig` jika ditandatangani) sudah tersedia di lokasi yang direferensikan database.
+* **Sinkronisasi URL paket vs lokasi di GitHub Releases:** Jika file `.pkg.tar.zst` disimpan di GitHub Releases (bukan di folder `$arch` yang sama dengan `morga.db` di GitHub Pages), pastikan entri/URL di database `repo-add` atau struktur path hosting Anda memang dapat dijangkau saat `pacman -S` berjalan—jika tidak, `pacman` akan gagal mengunduh file `.pkg.tar.zst`.
