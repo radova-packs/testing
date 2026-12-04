@@ -1,8 +1,8 @@
-name: publish
+name: Publish
 
 on:
   workflow_run:
-    workflows: ["updating"]
+    workflows: ["Builder"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -193,7 +193,7 @@ jobs:
             done
 
             rm -f "repository/x86_64/${REPO_NAME}.db" "repository/x86_64/${REPO_NAME}.db.sig" "${DB_TAR}"
-            tar -czf "${DB_TAR}" -C "${TMP_DB_DIR}" .
+            (cd "${TMP_DB_DIR}" && tar -czf "${WORK_DIR}/${DB_TAR}" *)
             ln -sf "${REPO_NAME}.db.tar.gz" "repository/x86_64/${REPO_NAME}.db"
             if [ "$SIGN_ENABLED" -eq 1 ]; then
               sign_file "${DB_TAR}"
