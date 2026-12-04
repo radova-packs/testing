@@ -101,6 +101,9 @@ jobs:
           set -euo pipefail
           cd "${WORK_DIR}"
           mkdir -p repository/x86_64
+          export GNUPGHOME="${HOME}/.gnupg"
+          mkdir -p "${GNUPGHOME}"
+          chmod 700 "${GNUPGHOME}"
 
           PRIMARY_KEY=$(printf '%s\n' "${GPG_KEY_IDS:-}" | tr ',' ' ' | awk '{print $1}')
           SIGN_ENABLED=0
@@ -114,10 +117,6 @@ jobs:
             else
               gpg --batch --yes --armor --export > repository/public-key.asc
             fi
-          fi
-
-          if [ -f "packers/create.py" ]; then
-            PYTHONPATH="${WORK_DIR}" python3 -m packers.create --all --publish || true
           fi
 
           shopt -s nullglob
@@ -135,16 +134,18 @@ jobs:
               for pkg in "${filtered_pkgs[@]}"; do
                 rm -f "${pkg}.sig"
                 if [ -n "${GPG_PASSWD:-}" ]; then
-                  gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSWD" \
-                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} --detach-sign --no-armor "$pkg"
+                  printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback \
+                    --passphrase-fd 0 ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                    --detach-sign --no-armor "$pkg"
                 else
-                  gpg --batch --yes --detach-sign --no-armor "$pkg"
+                  gpg --batch --yes ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                    --detach-sign --no-armor "$pkg"
                 fi
               done
 
               if [ -n "${GPG_PASSWD:-}" ]; then
-                printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
-                  ${PRIMARY_KEY:+--default-key "$PRIMARY_KEY"} \
+                printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback \
+                  --passphrase-fd 0 ${PRIMARY_KEY:+--default-key "$PRIMARY_KEY"} \
                   repo-add -s -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
               else
                 repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
