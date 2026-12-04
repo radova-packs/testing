@@ -2,7 +2,7 @@
   "name": "niri",
   "arch": ["x86_64"],
   "pkgdesc": "Repackaged Niri binary with custom binaries, services, assets, and default config",
-  "package": "https://github.com/YaLTeR/niri",
+  "package": "https://github.com/averoza/venusta/releases/download/hyprland%2F0.57.2-2/hyprland-0.57.2-2-x86_64.pkg.tar.zst",
   "license": ["GPL-3.0-or-later"],
   "provides": ["niri"],
   "upstream": "niri",

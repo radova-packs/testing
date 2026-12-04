@@ -179,10 +179,8 @@ def run_cmd(
         check=False,
     )
     if check and proc.returncode != 0:
-        raise subprocess.CalledProcessError(
-            returncode=proc.returncode,
-            cmd=list(args),
-            output=proc.stdout,
-            stderr=proc.stderr,
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(
+            f"Command failed (rc={proc.returncode}): {' '.join(args)}\n{detail}"
         )
     return proc

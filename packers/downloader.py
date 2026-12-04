@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -14,12 +13,29 @@ class DownloadError(RuntimeError):
     """Raised when downloading or verifying a remote package fails."""
 
 
+_ARCHIVE_SUFFIXES = (
+    ".pkg.tar.zst",
+    ".pkg.tar.xz",
+    ".pkg.tar.gz",
+    ".pkg.tar.bz2",
+    ".pkg.tar.lz4",
+    ".pkg.tar.lzo",
+    ".pkg.tar",
+    ".tar.zst",
+    ".tar.xz",
+    ".tar.gz",
+    ".tar.bz2",
+)
+
+
 def safe_filename_from_url(url: str, fallback: str = "upstream.pkg.tar.zst") -> str:
     path_part = unquote(urlparse(url).path)
-    name = Path(path_part).name
+    name = Path(path_part).name.replace("/", "_")
     if not name or name in (".", ".."):
         return fallback
-    return name.replace("/", "_")
+    if not any(name.endswith(suf) for suf in _ARCHIVE_SUFFIXES):
+        return f"{name}.pkg.tar.zst"
+    return name
 
 
 def download_package(
@@ -52,6 +68,8 @@ def download_package(
                         if not chunk:
                             break
                         out.write(chunk)
+            if not tmp_target.is_file() or tmp_target.stat().st_size == 0:
+                raise DownloadError(f"Downloaded empty file from {url}")
             tmp_target.replace(target)
             break
         except Exception as exc:
