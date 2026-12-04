@@ -465,3 +465,6 @@ sudo pacman -S niri
 ### `pacman -Syu` reports `invalid or corrupted database (PGP signature)`
 - **Cause:** The client has not imported or locally signed `public-key.asc`, or `SigLevel` is misconfigured.
 - **Fix:** Re-run `pacman-key --add` and `pacman-key --lsign-key <FINGERPRINT>` on the Arch Linux client machine.
+
+
+## pastikan github page menggunakan action 
