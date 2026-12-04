@@ -9,7 +9,8 @@ Unduh `public-key.asc` dari endpoint `REPO_BASEURI` Anda, lalu masukkan dan tand
 [unduh](https://github.com/radova-packs/testing/releases/download/keyring/public-key.asc)
 
 ```bash
-sudo pacman-key --add /public-key.asc
+curl -I "https://radova-packs.github.io/testing/public-key.asc"
+sudo pacman-key --add public-key.asc
 sudo pacman-key --lsign-key "5045B20C39A50EED93EEB402B8156841F6AA42A7"
 
 ```
@@ -28,7 +29,7 @@ Buka `/etc/pacman.conf` dan tambahkan blok berikut (ganti `<REPO_BASEURI>` denga
 ```ini
 [venusta]
 SigLevel = Required DatabaseOptional
-Server = https://radova-packs.github.io/testing//$arch
+Server = https://radova-packs.github.io/testing/$arch
 
 ```
 
