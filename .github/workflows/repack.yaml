@@ -45,7 +45,7 @@ jobs:
       - name: Install repository and signing tools
         run: |
           set -euo pipefail
-          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest gh zstd jq
+          pacman -Syu --noconfirm --needed base-devel pacman-contrib git gnupg libarchive python python-pytest github-cli zstd jq
 
       - name: Download built package artifacts from builder run
         uses: actions/download-artifact@v4
