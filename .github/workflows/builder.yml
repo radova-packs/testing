@@ -1,4 +1,4 @@
-name: VENUSTA Parallel Batch Builder
+name: MORGA Parallel Batch Builder
 
 on:
   push:
@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: venusta-batch-build-${{ github.ref }}
+  group: morga-batch-build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -101,8 +101,8 @@ jobs:
             useradd -m -G wheel -s /bin/bash builder
           fi
           mkdir -p /etc/sudoers.d
-          printf '%s\n' '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-venusta-builder
-          chmod 0440 /etc/sudoers.d/99-venusta-builder
+          printf '%s\n' '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-morga-builder
+          chmod 0440 /etc/sudoers.d/99-morga-builder
           mkdir -p "${WORK_DIR}/build"
           chown -R builder:builder "${WORK_DIR}"
 
@@ -152,6 +152,6 @@ jobs:
       - name: Upload built package artifacts for this batch
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: venusta-batch-${{ strategy.job-index }}-${{ github.run_id }}
+          name: morga-batch-${{ strategy.job-index }}-${{ github.run_id }}
           path: build/*.pkg.tar.zst
           if-no-files-found: ignore
