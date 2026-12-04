@@ -92,7 +92,7 @@ jobs:
           echo "Packages staged in repository/x86_64:"
           ls -lh "${WORK_DIR}/repository/x86_64/"
 
-      - name: Import GPG key, sign packages, and build database with Release %URL%
+      - name: Import GPG key, sign packages, and build db + files with Release %URL%
         env:
           GPG_PRIVATE: ${{ secrets.GPG_PRIVATE }}
           GPG_KEY_IDS: ${{ secrets.GPG_KEY_IDS }}
@@ -127,6 +127,23 @@ jobs:
             fi
           fi
 
+          sign_file() {
+            local target="$1"
+            rm -f "${target}.sig"
+            if [ "$SIGN_ENABLED" -eq 1 ]; then
+              if [ -n "${GPG_PASSWD:-}" ]; then
+                gpg --batch --yes --pinentry-mode loopback \
+                  --passphrase "$GPG_PASSWD" \
+                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  --detach-sign --no-armor "$target"
+              else
+                gpg --batch --yes \
+                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
+                  --detach-sign --no-armor "$target"
+              fi
+            fi
+          }
+
           shopt -s nullglob
           pkgs=(repository/x86_64/*.pkg.tar.*)
           filtered_pkgs=()
@@ -138,37 +155,29 @@ jobs:
           done
 
           if [ ${#filtered_pkgs[@]} -gt 0 ]; then
-            if [ "$SIGN_ENABLED" -eq 1 ]; then
-              for pkg in "${filtered_pkgs[@]}"; do
-                rm -f "${pkg}.sig"
-                if [ -n "${GPG_PASSWD:-}" ]; then
-                  gpg --batch --yes --pinentry-mode loopback \
-                    --passphrase "$GPG_PASSWD" \
-                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
-                    --detach-sign --no-armor "$pkg"
-                else
-                  gpg --batch --yes \
-                    ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
-                    --detach-sign --no-armor "$pkg"
-                fi
-              done
+            for pkg in "${filtered_pkgs[@]}"; do
+              sign_file "$pkg"
+            done
 
+            DB_TAR="repository/x86_64/${REPO_NAME}.db.tar.gz"
+            FILES_TAR="repository/x86_64/${REPO_NAME}.files.tar.gz"
+
+            if [ "$SIGN_ENABLED" -eq 1 ]; then
               if [ -n "${GPG_PASSWD:-}" ]; then
                 printf '%s\n' "$GPG_PASSWD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --sign --detach-sign --no-armor /dev/null >/dev/null 2>&1 || true
-                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
-                  "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}" \
+                repo-add -s -f -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                  "${DB_TAR}" "${filtered_pkgs[@]}" \
                   < <(printf '%s\n' "$GPG_PASSWD")
               else
-                repo-add -s -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
-                  "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+                repo-add -s -f -v ${PRIMARY_KEY:+-k "$PRIMARY_KEY"} \
+                  "${DB_TAR}" "${filtered_pkgs[@]}"
               fi
             else
-              repo-add -v "repository/x86_64/${REPO_NAME}.db.tar.gz" "${filtered_pkgs[@]}"
+              repo-add -f -v "${DB_TAR}" "${filtered_pkgs[@]}"
             fi
 
             # Suntikkan %URL% ke setiap entri di database agar pacman mengunduh dari GitHub Releases
             RELEASE_BASE_URL="https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}"
-            DB_TAR="repository/x86_64/${REPO_NAME}.db.tar.gz"
             TMP_DB_DIR="$(mktemp -d)"
             tar -xzf "${DB_TAR}" -C "${TMP_DB_DIR}"
 
@@ -187,22 +196,17 @@ jobs:
             rm -f "repository/x86_64/${REPO_NAME}.db" "repository/x86_64/${REPO_NAME}.db.sig" "${DB_TAR}"
             tar -czf "${DB_TAR}" -C "${TMP_DB_DIR}" .
             ln -sf "${REPO_NAME}.db.tar.gz" "repository/x86_64/${REPO_NAME}.db"
-
             if [ "$SIGN_ENABLED" -eq 1 ]; then
-              if [ -n "${GPG_PASSWD:-}" ]; then
-                gpg --batch --yes --pinentry-mode loopback \
-                  --passphrase "$GPG_PASSWD" \
-                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
-                  --detach-sign --no-armor "${DB_TAR}"
-              else
-                gpg --batch --yes \
-                  ${PRIMARY_KEY:+-u "$PRIMARY_KEY"} \
-                  --detach-sign --no-armor "${DB_TAR}"
-              fi
+              sign_file "${DB_TAR}"
               ln -sf "${REPO_NAME}.db.tar.gz.sig" "repository/x86_64/${REPO_NAME}.db.sig"
             fi
-
             rm -rf "${TMP_DB_DIR}"
+
+            # Pastikan file database (.files / .files.tar.gz) juga ter-sign jika aktif
+            if [ -f "${FILES_TAR}" ] && [ "$SIGN_ENABLED" -eq 1 ]; then
+              sign_file "${FILES_TAR}"
+              [ -L "repository/x86_64/${REPO_NAME}.files.sig" ] || ln -sf "${REPO_NAME}.files.tar.gz.sig" "repository/x86_64/${REPO_NAME}.files.sig"
+            fi
           else
             echo "WARNING: No *.pkg.tar.* packages found in repository/x86_64."
           fi
@@ -256,7 +260,7 @@ jobs:
             repository/x86_64/*.files.tar.*.sig
           )
           if [ ${#db_files[@]} -gt 0 ]; then
-            cp -f "${db_files[@]}" pages_out/x86_64/
+            cp -L -f "${db_files[@]}" pages_out/x86_64/
           fi
 
           echo "Staged files in pages_out:"
